@@ -1,0 +1,18 @@
+{
+  "name": "@lume/module-speed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./lighthouse": "./src/lighthouse.js",
+    "./crux": "./src/crux.js"
+  },
+  "description": "Lume site-speed module — Lighthouse (lab data) + CrUX API (field data).",
+  "dependencies": {
+    "@lume/core": "*",
+    "chrome-launcher": "^1.2.1",
+    "lighthouse": "^12.8.2"
+  }
+}

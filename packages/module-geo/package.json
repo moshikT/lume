@@ -1,0 +1,15 @@
+{
+  "name": "@lume/module-geo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "description": "Lume GEO module — scores AI-search readiness from an SEO audit result.",
+  "dependencies": {
+    "@lume/core": "*",
+    "@lume/module-seo": "*"
+  }
+}

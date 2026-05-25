@@ -1,0 +1,23 @@
+{
+  "name": "lume",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Lume — open-source SEO + GEO + site-speed audit runner. Consumed by the lume-agent GitHub App and shipped via a composite GitHub Action.",
+  "homepage": "https://lume-web-indol.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moshikT/lume.git"
+  },
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/runner"
+  ],
+  "scripts": {
+    "lume": "node apps/runner/src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

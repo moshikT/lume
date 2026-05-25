@@ -1,0 +1,140 @@
+name: 'Lume audit'
+description: |
+  Runs a Lume daily audit (SEO + GEO + speed, scoped by tier) against the
+  client repo this action is invoked from. Writes JSON artifacts under
+  `measurement/artifacts/YYYY-MM-DD/`.
+
+  Designed to be vendored — no npm publish required. The action checks out
+  the Lume orchestrator repo, installs deps, and invokes the runner CLI
+  against the caller's checkout.
+
+inputs:
+  config:
+    description: 'Path to lume.config.json (relative to the caller repo).'
+    required: false
+    default: 'lume.config.json'
+  lume-ref:
+    description: 'Branch / tag / SHA of moshikT/lume to use. Defaults to main.'
+    required: false
+    default: 'main'
+  date:
+    description: 'Override artifact date (YYYY-MM-DD). Defaults to today in the config timezone.'
+    required: false
+    default: ''
+  backend-url:
+    description: 'Lume backend URL for the centralized PSI/Lighthouse proxy. Defaults to production.'
+    required: false
+    default: 'https://lume-web-indol.vercel.app'
+  psi-api-key:
+    description: 'Bring-your-own PageSpeed Insights API key. If set, the speed module uses it directly and bypasses the backend proxy. Most installs leave this blank — the composite action fetches an OIDC token and authenticates to the Lume backend automatically.'
+    required: false
+    default: ''
+  crux-api-key:
+    description: 'Google CrUX API key (for field data). Optional.'
+    required: false
+    default: ''
+
+outputs:
+  summary-path:
+    description: 'Path (relative to caller repo) of the lume-summary.json that was written.'
+    value: ${{ steps.run.outputs.summary-path }}
+  date:
+    description: 'The artifact date that was used (YYYY-MM-DD).'
+    value: ${{ steps.run.outputs.date }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Checkout Lume runner
+      uses: actions/checkout@v4
+      with:
+        repository: moshikT/lume
+        ref: ${{ inputs.lume-ref }}
+        path: __lume__
+
+    - name: Setup Node 20
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: __lume__/package-lock.json
+
+    - name: Install Lume dependencies
+      shell: bash
+      working-directory: __lume__
+      run: |
+        # --workspaces=false avoids npm trying to symlink workspace packages back
+        # into the caller's node_modules. We don't need that — the runner reads
+        # them via Node's resolver from inside __lume__.
+        npm ci --ignore-scripts --workspaces=false || npm install --ignore-scripts --workspaces=false
+        # Then install workspace deps so @lume/* resolves
+        npm install --ignore-scripts --workspaces --include-workspace-root || true
+
+    - name: Mint GitHub Actions OIDC token (for backend speed proxy)
+      id: oidc
+      shell: bash
+      run: |
+        # If id-token: write isn't enabled in the workflow, ACTIONS_ID_TOKEN_REQUEST_*
+        # won't be set. We treat that as "skip the backend, fall through to local" rather
+        # than failing — works in either configuration.
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::notice::OIDC unavailable (workflow lacks id-token: write). Speed module will fall back to local Lighthouse."
+          echo "token=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # Mint a token scoped to our backend audience. GitHub validates the audience server-side
+        # before signing, so the resulting token is only usable against our service.
+        AUD="${{ inputs.backend-url }}"
+        TOKEN=$(curl -sf \
+          -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" \
+          | python3 -c "import json,sys; print(json.load(sys.stdin)['value'])")
+        echo "::add-mask::$TOKEN"
+        echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+    - name: Run Lume audit
+      id: run
+      shell: bash
+      env:
+        # Backend-proxied speed (preferred). Runner's lighthouse module short-circuits
+        # to the backend when both vars are set.
+        LUME_BACKEND_URL: ${{ inputs.backend-url }}
+        LUME_OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
+        # Bring-your-own keys (optional; the runner prefers these over the backend).
+        PSI_API_KEY: ${{ inputs.psi-api-key }}
+        LUME_PSI_API_KEY: ${{ inputs.psi-api-key }}
+        LUME_CRUX_API_KEY: ${{ inputs.crux-api-key }}
+      run: |
+        set -e
+        DATE_FLAG=""
+        if [ -n "${{ inputs.date }}" ]; then
+          DATE_FLAG="--date ${{ inputs.date }}"
+        fi
+        OUT=$(node __lume__/apps/runner/src/index.js run \
+          --config "${{ github.workspace }}/${{ inputs.config }}" \
+          --repo-root "${{ github.workspace }}" \
+          $DATE_FLAG)
+        echo "$OUT"
+
+        SUMMARY=$(echo "$OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('artifacts',{}).get('lume-summary.json',''))" 2>/dev/null || echo "")
+        DATE=$(echo "$OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('artifactDate',''))" 2>/dev/null || echo "")
+        echo "summary-path=$SUMMARY" >> "$GITHUB_OUTPUT"
+        echo "date=$DATE" >> "$GITHUB_OUTPUT"
+
+    - name: Render audit summary in the GitHub UI
+      if: always() && steps.run.outputs.summary-path != ''
+      shell: bash
+      run: |
+        SUMMARY_FILE="${{ github.workspace }}/${{ steps.run.outputs.summary-path }}"
+        if [ ! -f "$SUMMARY_FILE" ]; then
+          echo "summary file not found at $SUMMARY_FILE"
+          exit 0
+        fi
+        {
+          echo "## Lume audit · ${{ steps.run.outputs.date }}"
+          echo ""
+          echo '```json'
+          # Pretty-print but cap output so very large competitor blocks don't blow the limit
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); s={'client':d.get('client'),'tier':d.get('tier'),'modulesRun':d.get('modulesRun'),'scores':d.get('scores'),'artifacts':list(d.get('artifacts',{}).keys()),'warnings':d.get('warnings',[])}; print(json.dumps(s, indent=2))" "$SUMMARY_FILE"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"

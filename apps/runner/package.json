@@ -1,0 +1,17 @@
+{
+  "name": "@lume/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "lume": "src/index.js"
+  },
+  "description": "Lume runner CLI — `lume run --config <path>` orchestrates audit modules and writes artifacts.",
+  "dependencies": {
+    "@lume/core": "*",
+    "@lume/module-seo": "*",
+    "@lume/module-geo": "*",
+    "@lume/module-speed": "*"
+  }
+}

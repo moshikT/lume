@@ -1,0 +1,15 @@
+{
+  "name": "@lume/module-seo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./google-api-check": "./src/google-api-check.js"
+  },
+  "description": "Lume SEO module — fetches routes, parses HTML, extracts SEO signals.",
+  "dependencies": {
+    "@lume/core": "*"
+  }
+}
