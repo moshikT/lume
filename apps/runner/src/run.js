@@ -6,7 +6,7 @@ import {
   modulesForTier,
   tierIncludes,
 } from '@lume/core';
-import { auditSite, auditCompetitor } from '@lume/module-seo';
+import { auditSite, auditCompetitor, scoreSeo } from '@lume/module-seo';
 import { runGoogleApiCheck } from '@lume/module-seo/google-api-check';
 import { scoreGeo } from '@lume/module-geo';
 import { auditSpeed } from '@lume/module-speed';
@@ -63,6 +63,11 @@ export async function runOnce({ configPath, repoRoot, artifactDate, dryRun = fal
 
     for (const site of sites) {
       const seoResult = await auditSite(site);
+      if (wantsSeo) {
+        // 7 per-route checks + 3 resource checks → single 0–100 number,
+        // plus per-route pass/fail detail for the brain to consume later.
+        seoResult.seoScore = scoreSeo(seoResult);
+      }
       if (wantsGeo) {
         seoResult.geoScore = scoreGeo(seoResult, { keyRoutes: site.keyRoutes });
       }
@@ -80,7 +85,11 @@ export async function runOnce({ configPath, repoRoot, artifactDate, dryRun = fal
 
     summary.modulesRun.push(...(wantsSeo ? ['seo'] : []), ...(wantsGeo ? ['geo'] : []));
 
-    // Headline scores for the summary header
+    // Headline scores for the summary header. First-site is the convention —
+    // multi-site clients see additional sites as their own cards in the
+    // dashboard, but the rollup score is for the primary property.
+    const firstSeo = auditOutput.sites[0]?.seoScore;
+    if (firstSeo && typeof firstSeo.total === 'number') summary.scores.seo = firstSeo.total;
     const firstGeo = auditOutput.sites[0]?.geoScore;
     if (firstGeo) summary.scores.geo = firstGeo.total;
   }

@@ -11,3 +11,4 @@
  */
 export { auditSite, auditCompetitor } from './audit.js';
 export { fetchInfo, htmlSummary, robotsBotAccess, AI_BOTS } from './html.js';
+export { scoreSeo } from './score.js';
