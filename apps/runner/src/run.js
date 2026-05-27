@@ -150,11 +150,22 @@ export async function runOnce({ configPath, repoRoot, artifactDate, dryRun = fal
 
     summary.modulesRun.push('speed');
 
-    const cruxSourcesMissing = cruxPayload.sites.flatMap((s) =>
-      Object.values(s.routes || {}).filter((r) => !r.source).length ? [s.name] : [],
-    );
-    if (cruxSourcesMissing.length && !process.env.LUME_CRUX_API_KEY) {
-      summary.warnings.push('CrUX API key (LUME_CRUX_API_KEY) not set; field data may be empty for low-traffic URLs.');
+    // Only warn about a missing CrUX key when the runner is operating WITHOUT
+    // the backend proxy. With LUME_BACKEND_URL + LUME_OIDC_TOKEN set (the
+    // composite-action default) the proxy supplies the key centrally and the
+    // warning is misleading. Field data can still be empty for low-traffic
+    // URLs — that's a property of the dataset, not a config bug — so we don't
+    // warn for those cases either.
+    const usingBackend = !!(process.env.LUME_BACKEND_URL && process.env.LUME_OIDC_TOKEN);
+    if (!usingBackend && !process.env.LUME_CRUX_API_KEY) {
+      const cruxSourcesMissing = cruxPayload.sites.flatMap((s) =>
+        Object.values(s.routes || {}).filter((r) => !r.source).length ? [s.name] : [],
+      );
+      if (cruxSourcesMissing.length) {
+        summary.warnings.push(
+          'CrUX API key (LUME_CRUX_API_KEY) not set; field data may be empty for low-traffic URLs.',
+        );
+      }
     }
   }
 

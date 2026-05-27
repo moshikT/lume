@@ -1,15 +1,16 @@
 /**
  * CrUX (Chrome User Experience Report) — field data from real Chrome users.
  *
- * Two access modes, in order of preference:
- *   1. CrUX API (chromeuxreport.googleapis.com) — needs LUME_CRUX_API_KEY env var.
- *      Free tier: 150 queries / 100s, ample for daily runs.
- *   2. PageSpeed Insights API (pagespeed.googleapis.com) — keyless mode is rate-limited
- *      but useful as a fallback. Returns lab + field data; we extract just field data.
+ * Three access modes, in order of preference:
+ *   1. REMOTE via Lume backend (preferred when LUME_BACKEND_URL + LUME_OIDC_TOKEN
+ *      are set, which is what the composite action wires up). Zero customer
+ *      setup — the backend holds the API key and rate-limits centrally.
+ *   2. CrUX API direct (chromeuxreport.googleapis.com) — needs LUME_CRUX_API_KEY env var.
+ *      Used when a customer wants to BYO key.
+ *   3. No data — returns ok: false with reason: 'no_api_key' on every record.
  *
- * If neither works, returns a record with `ok: false` and a `reason` string. The caller
- * should treat missing field data as expected (small sites without enough Chrome traffic
- * won't be in the CrUX dataset).
+ * For small sites without enough Chrome traffic to land in the CrUX dataset, every
+ * mode will return ok:false (no_data). That's expected and not an error.
  */
 
 const CRUX_API_BASE = 'https://chromeuxreport.googleapis.com/v1/records:queryRecord';
@@ -35,6 +36,15 @@ const METRICS_OF_INTEREST = [
 export async function fetchCruxRecord(url, opts = {}) {
   const apiKey = opts.apiKey || process.env.LUME_CRUX_API_KEY || '';
   const formFactors = opts.formFactors || ['PHONE', 'DESKTOP'];
+
+  // Backend path. When LUME_BACKEND_URL + LUME_OIDC_TOKEN are set (composite
+  // action default) and the customer hasn't BYO'd a key, hit our proxy. The
+  // proxy authenticates the runner via OIDC and uses the shared API key.
+  const backendUrl = process.env.LUME_BACKEND_URL;
+  const oidcToken = process.env.LUME_OIDC_TOKEN;
+  if (!apiKey && backendUrl && oidcToken && !opts.preferLocal) {
+    return fetchCruxRemote(url, { formFactors, backendUrl, oidcToken });
+  }
 
   const out = { url, formFactors: {}, source: null };
 
@@ -147,4 +157,47 @@ function originOf(url) {
 
 function truncate(s, n) {
   return s.length > n ? s.slice(0, n) + '...' : s;
+}
+
+/**
+ * Backend-proxied CrUX fetch via /api/v1/measure-crux on apps/web.
+ * Same return shape as the direct-API path so callers don't care which is used.
+ */
+async function fetchCruxRemote(url, { formFactors, backendUrl, oidcToken }) {
+  const endpoint = backendUrl.replace(/\/+$/, '') + '/api/v1/measure-crux';
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'authorization': `Bearer ${oidcToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ url, formFactors }),
+      signal: AbortSignal.timeout(20000),
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* leave body null */
+    }
+    if (!res.ok || !body?.ok) {
+      // Surface backend errors as per-form-factor failures (same shape the
+      // direct path uses when a key is missing), so the runner doesn't crash.
+      const reason = body?.reason || body?.error || `http_${res.status}`;
+      const ff = {};
+      for (const f of formFactors) ff[f] = { ok: false, reason };
+      return { url, formFactors: ff, source: null };
+    }
+    return {
+      url: body.url || url,
+      formFactors: body.formFactors || {},
+      source: body.source || 'backend',
+    };
+  } catch (e) {
+    const reason = `backend_error_${truncate(String(e?.message || e), 80)}`;
+    const ff = {};
+    for (const f of formFactors) ff[f] = { ok: false, reason };
+    return { url, formFactors: ff, source: null };
+  }
 }
